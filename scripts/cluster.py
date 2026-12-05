@@ -6,11 +6,14 @@ import pickle
 import sqlite3
 
 import matplotlib.pyplot as plt
+import numpy as np
+import umap
+import umap.plot
 from IPython import embed
 from sentence_transformers import SentenceTransformer
 from sklearn.decomposition import PCA
 
-LIMIT = 1000
+LIMIT = 500
 
 
 def load_data() -> tuple[list, list]:
@@ -30,7 +33,7 @@ def cluster():
     print("Loading data...")
     spam, ham = load_data()
 
-    transformer = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+    transformer = SentenceTransformer("Qwen/Qwen3-VL-Embedding-2B")
     spam_transformed = transformer.encode(spam, show_progress_bar=True)
     ham_transformed = transformer.encode(ham, show_progress_bar=True)
 
@@ -40,25 +43,19 @@ def cluster():
     with open("data/ham_transformed.dat", "wb") as f:
         pickle.dump(ham_transformed, f)
 
-    # perform PCA
-    print("Perform PCA")
-    spam_pca = PCA(n_components=2).fit_transform(spam_transformed)
-    ham_pca = PCA(n_components=2).fit_transform(ham_transformed)
+    # perform UMPA embedding
+    print("Perform UMAP")
+    merged = np.concat([spam_transformed, ham_transformed], axis=0)
 
-    fig = plt.figure(1, figsize=(8, 6))
-    ax = fig.add_subplot(111)
-    ax.scatter(spam_pca[:, 0], spam_pca[:, 1], s=20, label="Slop", alpha=0.5)
-    ax.scatter(ham_pca[:, 0], ham_pca[:, 1], s=20, label="Ham", alpha=0.5)
-    ax.set_title("Slop. vs ham sentence embedding PCA")
-    # https://stackoverflow.com/a/53219684/5007892
-    # fig.subplots_adjust(left=0, bottom=0, right=1, top=1, wspace=0, hspace=0)
-    # plt.tight_layout(pad=-5)
-    ax.legend()
-    plt.savefig("plot.pdf", bbox_inches="tight")
-    plt.show()
+    embedding = umap.UMAP().fit(merged)
+    labels = (["ham"] * LIMIT) + (["spam"] * LIMIT)
 
     embed()
 
+    umap.plot.points(embedding, labels=labels)  # FIXME
+    plt.show()
+
 
 if __name__ == "__main__":
+    print("Running...")
     cluster()
