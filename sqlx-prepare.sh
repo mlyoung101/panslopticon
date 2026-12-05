@@ -6,3 +6,6 @@ ruff format
 
 cargo sqlx prepare
 git add .sqlx
+
+echo okay
+exit 0
