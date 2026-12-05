@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT url FROM star_counts WHERE count >= 200\n            AND url NOT IN (select url from ham)\n            AND url NOT IN (select url from slop)\n            AND url NOT IN (select url from not_slop)\n            ORDER BY random()\n            LIMIT 500;\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "star_counts",
+            "name": "url"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "d71648ce3c5cce29919f21c289d2b7e30898fa0d191edc308e3e77a2f88f9769"
+}

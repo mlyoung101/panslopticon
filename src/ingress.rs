@@ -8,7 +8,11 @@ use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
 use chrono::{DateTime, Utc};
 use color_eyre::eyre::eyre;
 use log::{info, warn};
-use octocrab::{Octocrab, models::Repository, service::middleware::retry::{NoOpRateLimitMetrics, RetryConfig}};
+use octocrab::{
+    Octocrab,
+    models::Repository,
+    service::middleware::retry::{NoOpRateLimitMetrics, RetryConfig},
+};
 use regex::Regex;
 use sqlx::{PgPool, Pool, Postgres};
 
@@ -19,6 +23,45 @@ use crate::{
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn init_octocrab() -> Octocrab {
+    match std::env::var("GH_PAT") {
+        Ok(pat) => {
+            info!("Using GH PAT");
+            Octocrab::builder()
+                .personal_token(pat)
+                .add_retry_config(RetryConfig::HandleRateLimits {
+                    metrics: Arc::new(NoOpRateLimitMetrics),
+                    max_retries: 4,
+                    min_wait_seconds: 60,
+                    retry_on_forbidden: true,
+                })
+                .build()
+                .expect("build with PAT failed")
+        }
+        Err(_) => Octocrab::builder()
+            .build()
+            .expect("failed to build Octocrab"),
+    }
+}
+
+async fn url_to_repo(url: &String, api: &Octocrab) -> color_eyre::Result<Repository> {
+    let repo_regex = Regex::new(r"https:\/\/github\.com\/(.*)\/(.*)")?;
+    let owner = repo_regex
+        .captures(&url)
+        .expect("no captures")
+        .get(1)
+        .expect("could not extract owner")
+        .as_str();
+    let rep = repo_regex
+        .captures(&url)
+        .expect("no captures")
+        .get(2)
+        .expect("could not extract repo")
+        .as_str();
+
+    Ok(api.repos(owner, rep).get().await?)
+}
 
 /// Checks if the given URL is in the not slop table (or the ham table)
 async fn is_definitely_not_slop(url: &String, db: &Pool<Postgres>) -> color_eyre::Result<bool> {
@@ -197,7 +240,7 @@ pub async fn ingress_gh(config: PathBuf, db_url: String) -> color_eyre::Result<(
     let config_str = std::fs::read_to_string(config)?;
     let config_parsed: PanslopConfig = toml::from_str(&config_str)?;
 
-    let api = octocrab::instance();
+    let api = init_octocrab();
     let db = PgPool::connect(&db_url.clone()).await?;
 
     for topic in &config_parsed.ingress.gh_tags {
@@ -267,8 +310,7 @@ pub async fn ingress_ham(config: PathBuf, db_url: String) -> color_eyre::Result<
     let config_str = std::fs::read_to_string(config)?;
     let config_parsed: PanslopConfig = toml::from_str(&config_str)?;
 
-    let api = octocrab::instance();
-
+    let api = init_octocrab();
     let db = PgPool::connect(&db_url.clone()).await?;
 
     let resolved_tags: HashSet<&String> = config_parsed
@@ -280,8 +322,34 @@ pub async fn ingress_ham(config: PathBuf, db_url: String) -> color_eyre::Result<
     info!("Ham: {:?}", resolved_tags);
 
     info!("First, locate ham via stars reconstruction");
-    // select * from star_counts where count >= 200 and url not in (select url from ham) and url not in (select url from slop) and url not in (select url from not_slop) order by random();
-    // TODO
+
+    let urls = sqlx::query!(
+        r#"
+        SELECT url FROM star_counts WHERE count >= 200
+            AND url NOT IN (select url from ham)
+            AND url NOT IN (select url from slop)
+            AND url NOT IN (select url from not_slop)
+            ORDER BY random()
+            LIMIT 500;
+        "#
+    )
+    .fetch_all(&db)
+    .await?;
+
+    for entry in urls {
+        let url = entry.url.expect("no URL?");
+        let repo = url_to_repo(&url, &api).await?;
+        do_ingress_ham_repo(
+            &config_parsed,
+            &db,
+            &repo,
+            &"star-reconstruction".to_string(),
+        )
+        .await?;
+
+        info!("Waiting for rate limit...");
+        std::thread::sleep(Duration::from_secs(1)); // rate limits!!
+    }
 
     for topic in &resolved_tags {
         // this is because GH will only let us see the first 1000 items; we have to be a bit careful
@@ -342,41 +410,8 @@ pub async fn manual_ingress(
         return Ok(());
     }
 
-    let api = match std::env::var("GH_PAT") {
-        Ok(pat) => {
-            info!("Using GH PAT");
-            Octocrab::builder()
-                .personal_token(pat)
-                .add_retry_config(RetryConfig::HandleRateLimits {
-                    metrics: Arc::new(NoOpRateLimitMetrics),
-                    max_retries: 4,
-                    min_wait_seconds: 60,
-                    retry_on_forbidden: true,
-                })
-                .build()
-                .expect("build with PAT failed")
-        }
-        Err(_) => Octocrab::builder()
-            .build()
-            .expect("failed to build Octocrab"),
-    };
-
-    let repo_regex = Regex::new(r"https:\/\/github\.com\/(.*)\/(.*)")?;
-    let owner = repo_regex
-        .captures(&repo_url)
-        .expect("no captures")
-        .get(1)
-        .expect("could not extract owner")
-        .as_str();
-    let rep = repo_regex
-        .captures(&repo_url)
-        .expect("no captures")
-        .get(2)
-        .expect("could not extract repo")
-        .as_str();
-
-    let repo = api.repos(owner, rep).get().await?;
-
+    let api = init_octocrab();
+    let repo = url_to_repo(&repo_url, &api).await?;
     do_ingress_ham_repo(&config_parsed, &db, &repo, &"manual-ingress".to_string()).await?;
 
     Ok(())

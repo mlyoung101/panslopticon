@@ -22,7 +22,6 @@ readme_signals = [
     "```mermaid",
     " · ", # centre dot unicode
     "(?i)no more .*\\.",
-    "(?i)how it works",
     "(?i)(future work)|(suggested milestones)",
     "(?i)agent (skill|contract)",
     "(?i)(output|input|math[a-z]+|transfer|io) contract",
