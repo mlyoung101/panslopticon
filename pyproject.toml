@@ -10,6 +10,7 @@ dependencies = [
     "dtreeviz>=2.3.2",
     "evaluate>=0.4.6",
     "graphviz>=0.21",
+    "joblib>=1.5.3",
     "jupyter>=1.1.1",
     "jupyter-collaboration>=4.4.1",
     "jupyter-contrib-nbextensions>=0.7.0",

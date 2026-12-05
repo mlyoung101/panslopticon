@@ -5,15 +5,16 @@
 import pickle
 import sqlite3
 
+import joblib
 import matplotlib.pyplot as plt
 import numpy as np
 import umap
 import umap.plot
 from IPython import embed
 from sentence_transformers import SentenceTransformer
-from sklearn.decomposition import PCA
 
 LIMIT = 500
+MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 
 
 def load_data() -> tuple[list, list]:
@@ -31,26 +32,27 @@ def load_data() -> tuple[list, list]:
 
 def cluster():
     print("Loading data...")
-    spam, ham = load_data()
 
-    transformer = SentenceTransformer("Qwen/Qwen3-VL-Embedding-2B")
-    spam_transformed = transformer.encode(spam, show_progress_bar=True)
-    ham_transformed = transformer.encode(ham, show_progress_bar=True)
+    disk = joblib.Memory(location="panslop_cache", verbose=1)
 
-    with open("data/spam_transformed.dat", "wb") as f:
-        pickle.dump(spam_transformed, f)
+    @disk.cache
+    def encode(model, unique):
+        spam, ham = load_data()
+        transformer = SentenceTransformer(MODEL, trust_remote_code=True)
+        spam_transformed = transformer.encode(spam, show_progress_bar=True)
+        ham_transformed = transformer.encode(ham, show_progress_bar=True)
+        return spam_transformed, ham_transformed
 
-    with open("data/ham_transformed.dat", "wb") as f:
-        pickle.dump(ham_transformed, f)
+    spam_transformed, ham_transformed = encode(MODEL, "001")
 
     # perform UMPA embedding
     print("Perform UMAP")
     merged = np.concat([spam_transformed, ham_transformed], axis=0)
 
-    embedding = umap.UMAP().fit(merged)
-    labels = (["ham"] * LIMIT) + (["spam"] * LIMIT)
+    embedding = umap.UMAP(compatibility_layout=False).fit(merged)
+    labels = np.array((["ham"] * LIMIT) + (["spam"] * LIMIT))
 
-    embed()
+    # embed()
 
     umap.plot.points(embedding, labels=labels)  # FIXME
     plt.show()
